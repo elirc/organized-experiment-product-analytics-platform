@@ -95,3 +95,9 @@ That means the JWT is not the full source of truth by itself. The app still chec
 
 - The author wanted revocable sessions without introducing a separate auth framework.
 - The code is optimized for clarity and directness rather than a highly extensible auth system.
+## Verified Notes (this revision)
+
+- `createSession()` deletes the user's other sessions before creating the new one (`:85-86`): one active session per user.
+- The JWT signing secret falls back to `"dev-secret-change-me"` if `APP_SECRET` is not set (`:12`). A forged token still needs a matching session id in the store (`:136-139`), which is a random UUID.
+- Session cookies are `httpOnly` and `sameSite: "lax"`, with `secure: false` hard-coded (`:105`, `:116`); set it from the environment before deploying over HTTPS.
+- Passwords are hashed with `bcryptjs` at cost 10 (`:50`).

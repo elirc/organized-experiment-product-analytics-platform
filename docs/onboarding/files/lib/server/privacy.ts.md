@@ -35,7 +35,7 @@ This file forces you to think about:
 - rewrite matching person records to anonymized identifiers and mark them `optedOut`
 - append an audit entry
 
-The key idea is that the function updates every major place where identity appears.
+The intent is to update every place where identity appears; see "Verified Notes" below for the collections it actually misses.
 
 ## How It Connects To Other Files
 
@@ -86,3 +86,23 @@ The key idea is that the function updates every major place where identity appea
 
 - The implementation is prioritizing consistent anonymization over aggressive deletion.
 - The current redaction model is intentionally narrow and would likely need expansion in a production system.
+## Verified Notes (correction)
+
+"The function updates every major place where identity appears" is not accurate. Checked against `lib/server/privacy.ts:61-128` and `lib/types.ts`:
+
+| Collection | Holds identity? | Touched by `deletePersonData()`? |
+| --- | --- | --- |
+| `events` | `distinctId`, `properties`, `userProperties` | `distinctId` and `properties.email/phone` only; `userProperties` kept |
+| `eventsRaw` | `payload.distinct_id`, `user_id`, `$set` | yes, but only rows whose *incoming* id equals the given id (`:81-83`) |
+| `persons` | `canonicalDistinctId`, `identifiers`, `properties` | yes |
+| `personAliases` | `alias`, `canonicalDistinctId` (`lib/types.ts:80-86`) | **no** |
+| `sessionsIndex` | `distinctId` (`lib/types.ts:97-103`) | **no** |
+| `featureFlagEvaluations` | `distinctId` (`lib/types.ts:218-225`) | **no** |
+| `audits` | the deleted id itself, in `metadata` (`privacy.ts:119-125`) | adds one |
+
+Two behaviours to know before running it on real data:
+
+- Events are stored under the person's canonical id (`lib/server/ingest.ts:233`). Calling delete with an *alias* anonymises the person (matched with `identifiers.includes`) but none of their events, because events are matched with `event.distinctId === distinctId` (`privacy.ts:64`).
+- `exportPersonData()` has the same exact-match rule (`privacy.ts:57`), so an export by alias returns the person and no events.
+
+**Check (run).** Copying the events mapping from `privacy.ts:63-77` into a scratch test and deleting `u1` from `{ properties: { email, name }, userProperties: { email } }` produced `{"distinctId":"anon_e1","properties":{"name":"Ann"},"userProperties":{"email":"a@x.io"}}`.

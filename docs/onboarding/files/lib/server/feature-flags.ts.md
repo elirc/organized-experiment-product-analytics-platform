@@ -88,3 +88,13 @@ That matters because users should not bounce randomly between variants from requ
 
 - The file aims to model production-like rollout behavior while staying small enough to understand in one sitting.
 - More advanced targeting dimensions were probably left out intentionally to keep the evaluation logic teachable.
+## Verified Notes (this revision)
+
+**Check (run).** `assignVariant()` (`:43-58`) and `stablePercent()` (`:18-21`), with `stableHash` from `lib/server/ids.ts:11-13`, were copied into a scratch test:
+
+- the same user and key always got the same variant;
+- with two variants at 30% each (total 60%), 10,000 synthetic users split `{ a: 7067, b: 2933 }`. Users whose bucket falls past the last cursor get `variants[0]` (`:57`), so the first variant silently absorbs the unallocated 40%.
+
+`assertValidFlag()` (`:5-16`) rejects totals above 100 but accepts totals below 100 and does not reject negative percentages. A stricter check would require the variant total to equal 100 when variants exist.
+
+Rule matching uses strict equality on person properties (`:30-33`), so a person property stored as the number `1` does not match a condition value of the string `"1"`.

@@ -87,3 +87,9 @@ The identify test is especially valuable because it covers behavior spanning sev
 ### Inference / likely intent
 
 - The author is using tests as a behavior harness around the most error-prone logic rather than trying to maximize superficial coverage numbers.
+## Verified Notes (this revision)
+
+- **Counted:** 6 `it(...)` blocks in 4 `describe` groups: ingestion validation (2), analytics queries (2), feature flags (1), identify merge behavior (1) (`tests/platform.test.ts:15-174`).
+- **Side effect:** `beforeEach` calls `replaceData(createEmptyData())` (`:11-13`), which overwrites `.data/platform.json` in the working directory, the same file the dev server uses. Run the tests from a scratch copy if you care about local data.
+- **Not covered:** privacy delete/export, RBAC (`lib/server/rbac.ts`), rate limiting, the job retry path, and the per-file findings recorded in `docs/onboarding/00-codebase-map.md`.
+- The suite needs `vitest` and the `@/` path alias, so it cannot run with plain `node`. The dependency-free checks in `docs/onboarding/01-reading-order.md` cover some of the same logic without installing anything.

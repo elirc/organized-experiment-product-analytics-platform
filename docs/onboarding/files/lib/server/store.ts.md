@@ -85,3 +85,9 @@ The `lock` variable is also important. It is not a database transaction. It is j
 
 - The file is intentionally shaped like an adapter so the rest of the app does not depend on JSON-specific details.
 - The author is optimizing for a runnable MVP while still teaching durable write discipline.
+## Verified Notes (this revision)
+
+- **Crash-safety of a single write: yes.** `writeData()` writes `platform.json.tmp` and then `rename()`s it over the real file (`:60-64`), so a crash mid-write leaves the previous complete file.
+- **Serialisation: per process only.** `lock` is a module variable (`:9`). Each `mutateData()` chains on the previous promise (`:67-74`) and releases in `finally` (`:81-83`), which serialises writers *within one module instance*. Reads through `readData()` are not locked, so a reader can see the file between two related mutations (for example between the drain loop's "processing" and "completed" writes).
+- **Tests share the file.** `replaceData()` (`:86-89`) is what `tests/platform.test.ts` calls before every test, against the same `.data/platform.json` the dev server uses.
+- **Filtered export.** `.data\platform.json` is listed in `SECURITY_FILTERED_FILES.md`; a fresh clone starts empty.

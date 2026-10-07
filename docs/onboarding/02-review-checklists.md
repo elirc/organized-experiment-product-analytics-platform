@@ -266,3 +266,19 @@ This repo has async/event-driven behavior rather than true realtime sockets.
 - Retention windows around day boundaries.
 - Privacy deletion leaving one identifier representation behind.
 - Auth flows that work with a valid session but fail with expired or malformed cookies.
+
+
+## The checklists applied to this codebase
+
+Running the checklists above against the current code gives these concrete results. Each one cites the line that answers the checklist question; see `docs/onboarding/00-codebase-map.md` ("Verified findings") for detail.
+
+| Checklist question | Answer in this code | Evidence |
+| --- | --- | --- |
+| Are writes atomic from the perspective of the app? | Each `mutateData()` call is, within one process (lock + temp-file rename). Multi-step workflows are not: the ingest drain spreads one event across three separate writes | `lib/server/store.ts:60-84`; `lib/server/ingest.ts:287-302` |
+| Doing expensive work inside `mutateData` and holding the lock too long? | Yes: cohort re-evaluation over all project events runs inside the per-event mutation | `ingest.ts:248-262` |
+| A "delete" flow that really needs anonymisation across multiple collections? | Partly done: aliases, session index, flag evaluations and event `userProperties` are missed | `lib/server/privacy.ts:61-128` |
+| Are failures observable and retryable? | Observable through `job.lastError`; retryable forever with no cap; jobs left in `processing` are never retried | `ingest.ts:276-281`, `:304-310` |
+| A retry path that increments attempts but produces duplicate side effects? | `processQueuedEvent()` returns early for raw events already `processed` (`:163-165`), so a retry after a successful write does not duplicate the event | `ingest.ts:160-165` |
+| A route that reads project data before checking access? | Privacy routes call `requireProjectRole(..., "Admin")` before the service | `app/api/privacy/delete/route.ts:12-13`, `app/api/privacy/export/route.ts:16-17` |
+| Tenant/project scoping on every lookup? | One gap: the session index lookup has no project filter | `ingest.ts:214` |
+| Validation at the boundary? | Ingest validates with Zod, max 250 events per batch, 1 MB `content-length` check | `ingest.ts:12-29`; `app/api/ingest/route.ts:9-12` |

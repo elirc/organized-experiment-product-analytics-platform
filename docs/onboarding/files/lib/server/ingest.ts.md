@@ -131,3 +131,12 @@ That last bullet matters because one event can affect more than just the events 
 
 - This file is modeling the shape of a production ingestion pipeline while remaining runnable without Redis or workers.
 - Cohort refresh inside ingestion is likely a simplicity-first choice rather than a final scaling design.
+## Verified Notes (this revision)
+
+- **Same thread, not off-thread.** Processing is scheduled with `setTimeout(() => void drainIngestionJobs(), 0)` (`:344-346`), on the same event loop as the web server. `draining` (`:266-272`) is a module-level flag, so it only prevents overlapping drains inside one process.
+- **Writes per event.** Marking `processing` (`:287-293`), processing (`:161`) and marking `completed` (`:297-302`) are three separate `mutateData()` calls, each a full read and rewrite of `.data/platform.json`.
+- **Retry policy.** Failures re-queue with `runAfter = now + attempts * 1000` (`:304-310`). There is no maximum, and a job left in `processing` by a crash is never picked up again, because the drain only selects `queued` jobs (`:276-281`).
+- **Dedupe scope.** `event_id` dedupe checks already *processed* events in the same project (`:170`). Two raw events with the same id are processed one after the other, so the second is caught. Events without `event_id` are never deduped.
+- **Anonymous ids.** With neither `user_id` nor `distinct_id`, each event gets `anonymous_<uuid>` (`:49-51`), so every such event creates a new person.
+- **Session lookup ignores project.** `sessionsIndex.find((entry) => entry.id === payload.session_id)` (`:214`) has no `projectId` filter.
+- **Batch token.** The ingest route takes the project token from the header, or from the *first* event in the batch (`app/api/ingest/route.ts:16-18`), then stamps that project's token on every event (`:27-30`). Per-event `project_token` values after the first are ignored.

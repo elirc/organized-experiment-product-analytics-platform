@@ -249,3 +249,34 @@ Junior takeaway: validate early, then keep domain code cleaner.
 - `lib/server/analytics.ts` looks straightforward, but time-based logic is where subtle correctness bugs hide.
 - The route layer uses several `throw new Error(...)` paths in addition to typed `ApiError`s. That is fine for a small app, but it creates a review habit: check whether failure modes return the right status and message.
 - The dashboard currently picks the first project in context. That is simple, but it suggests future complexity around multi-project UX.
+
+
+## This repository is a filtered export
+
+`SECURITY_FILTERED_FILES.md` lists one omitted file: `.data\platform.json`. That is the JSON database written by `lib/server/store.ts:6-7`. What this means in practice:
+
+- A fresh clone starts with **no data**. `ensureDataFile()` creates an empty store on first read (`lib/server/store.ts:44-52`), so register a workspace before expecting anything on the dashboard.
+- Nothing in the code depends on the omitted file's contents. No seed script exists; all records are created through the API.
+- The omitted file is also what the tests overwrite. `tests/platform.test.ts:11-13` calls `replaceData(createEmptyData())` before each test, and `replaceData()` writes to the same `.data/platform.json` under the current working directory (`store.ts:86-89`). **Running the tests in a working copy wipes your local dev data.**
+
+## Verified findings
+
+Each finding was checked against the code. "Reproduced" means the logic was copied verbatim into a scratch file and run with `node --test` (all four scratch tests passed). "Traced" means read through only.
+
+1. **"Off-thread processing" is same-thread processing (Traced).** `enqueueEvents()` schedules `drainIngestionJobs()` with `setTimeout(..., 0)` (`lib/server/ingest.ts:344-346`). That runs later on the same Node event loop, in the same process as the HTTP server. The README's original "off-thread" wording overstated this and has been corrected; "after the response is sent" is accurate.
+2. **Every processed event rewrites the whole database file at least three times (Traced).** The drain loop does one `mutateData()` to mark the job `processing` (`ingest.ts:287-293`), one inside `processQueuedEvent()` (`:161`), and one to mark it `completed` (`:297-302`). Each `mutateData()` reads and re-serialises the entire JSON store (`store.ts:77-79`). Inside `processQueuedEvent()`, every cohort in the project is re-evaluated against every event in the project (`ingest.ts:248-262`), so cost grows with total events times cohorts, per event.
+3. **Jobs stuck in `processing` are never retried, and failed jobs retry forever (Traced).** The drain loop only picks jobs with `status === "queued"` (`ingest.ts:276-281`). A crash between marking `processing` and `completed` leaves the job there permanently. On an exception, the job goes back to `queued` with `runAfter = now + attempts * 1000` (`:304-310`): linear backoff with no maximum attempt count.
+4. **Session index ignores the project (Traced).** `data.sessionsIndex.find((entry) => entry.id === payload.session_id)` (`ingest.ts:214`) has no `projectId` condition. Two projects that send the same `session_id` share one session record, and the second project's events update the first project's `lastSeenAt`.
+5. **Privacy delete leaves identifiable data behind (Reproduced for events; Traced for the rest).** `deletePersonData()` (`lib/server/privacy.ts:61-128`):
+   - removes only `email` and `phone` from event `properties` and leaves `event.userProperties` (the event's copy of `$set`, written at `ingest.ts:237`) untouched. Scratch output after deleting `u1`: `{"distinctId":"anon_e1","properties":{"name":"Ann"},"userProperties":{"email":"a@x.io"}}`;
+   - matches events by exact `distinctId`, while events are stored under the person's *canonical* id (`ingest.ts:233`). Deleting by an alias anonymises the person record (matched via `identifiers.includes`) but none of their events;
+   - does not touch `personAliases`, `sessionsIndex`, or `featureFlagEvaluations`, all of which hold `distinctId` values (`lib/types.ts:80-86`, `:97-103`, `:218-225`);
+   - writes the deleted `distinctId` into the audit entry's metadata (`privacy.ts:119-125`), so if the id was an email address it is retained in the audit log.
+6. **Variant rollouts that sum to less than 100% favour the first variant (Reproduced).** `assignVariant()` falls through to `variants[0]` when the bucket is past the last cursor (`lib/server/feature-flags.ts:43-58`). With two variants at 30% each, 10,000 synthetic users split `{ a: 7067, b: 2933 }`. `assertValidFlag()` rejects totals above 100 (`:5-16`) but not below.
+7. **The write lock is per process (Traced, and acknowledged in the docs above).** `lock` is a module-level promise (`store.ts:9`). Two Node processes, or a dev-server module reload that creates a fresh module instance, each get their own lock and can overwrite each other's writes. `writeData()` does write to a temp file and `rename()` it into place (`store.ts:60-64`), so a crash mid-write does not leave a half-written file.
+8. **One login per user (Traced).** `createSession()` removes the user's other sessions before adding the new one (`lib/server/auth.ts:85-86`), so signing in on a second device signs the first one out.
+9. **Secrets and cookies are development-grade (Traced).** The JWT secret falls back to `"dev-secret-change-me"` when `APP_SECRET` is unset (`auth.ts:12`), and cookies are set with `secure: false` regardless of environment (`auth.ts:105`, `:116`). A forged JWT still needs a session id that exists in the store (`auth.ts:136-139`), which limits the damage.
+
+## About this revision
+
+The onboarding docs were already longer than the code they describe (about 15.6k words for about 5,100 lines excluding the lock file). This pass therefore corrects claims and adds verified findings and runnable checks rather than expanding for its own sake; the total grows by about 15% (about 15.6k to 17.9k words). That cap is deliberate.

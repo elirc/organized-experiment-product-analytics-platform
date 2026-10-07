@@ -272,3 +272,25 @@ When a file feels “too simple,” ask whether it is simple because:
 - it is genuinely low-value boilerplate
 
 In this codebase, several route files are simple on purpose. The learning value is often in what they call, not what they contain locally.
+
+
+## Answers you can verify for the tracing exercises
+
+The exercises above ask questions; these are the answers in the code, so you can check your trace.
+
+**Exercise 1 (event ingestion).** "When does the event become durable?" When `enqueueEvents()`'s `mutateData()` returns (`lib/server/ingest.ts:329-342`): the raw event and its job are on disk before the 202 response. The processed `EventRecord` appears later, after `processQueuedEvent()` (`:160-264`) runs on the same process. If the process stops in between, the raw event and a `queued` job survive and are processed on the next drain, which only starts when another ingest call schedules one (`:344-346`).
+
+**Exercise 3 (permission check).** Roles rank `Viewer 0 < Engineer 1 < Analyst 2 < Admin 3` (`lib/server/rbac.ts:5-10`). `requireProjectRole()` resolves the project, then the caller's membership in the project's *organization* (`:19-21`), so access is per organization, not per project.
+
+**Exercise 4 (privacy delete).** The route requires `Admin` (`app/api/privacy/delete/route.ts:12`). The collections the delete does and does not touch are tabulated in `docs/onboarding/files/lib/server/privacy.ts.md` under "Verified Notes".
+
+## Dependency-free Check ladder
+
+These checks need no `npm install`. Copy the named function verbatim into a scratch `.mjs` file and run it with `node --test`. The outputs quoted are from running them for this revision; all four passed.
+
+1. **Goal:** confirm variant assignment is stable. Copy `stableHash` (`lib/server/ids.ts:11-13`), `stablePercent` and `assignVariant` (`lib/server/feature-flags.ts:18-21`, `:43-58`). **Check:** the same user and key always return the same variant.
+2. **Goal:** find what happens when variant percentages add up to less than 100. **Check:** two variants at 30% each over 10,000 synthetic users gave `{ a: 7067, b: 2933 }`. The first variant absorbs the remainder.
+3. **Goal:** see what a privacy delete leaves on an event. Copy the `data.events.map(...)` body from `lib/server/privacy.ts:63-77`. **Check:** output `{"distinctId":"anon_e1","properties":{"name":"Ann"},"userProperties":{"email":"a@x.io"}}`.
+4. **Goal:** delete by alias. Use an event stored under `user_42` and delete `anon-device-7`. **Check:** the event keeps `distinctId: "user_42"`; nothing was anonymised.
+
+**Stretch (read-only):** using `lib/server/ingest.ts:276-310`, write down what happens to a job if `processQueuedEvent()` throws three times in a row. **Check:** it is re-queued each time with `runAfter` 1 s, 2 s, then 3 s in the future (`attempts * 1000`), and it never becomes `failed`.
